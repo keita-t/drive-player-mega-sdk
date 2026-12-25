@@ -1,0 +1,102 @@
+name: Build the MEGA SDK
+
+# Builds the library the recipe in third-party/mega-sdk makes and packages it as an Android library, as DrivePlayer's
+# `./thirdparty_build.sh mega-sdk build` does. A run started by hand keeps the archive as its artifact, to be tried; a tag
+# mega-sdk-<version> also makes it a Release. The version is the one gradle/libs.versions.toml names (megaSdk), and the
+# tag has to be of that name.
+
+on:
+  push:
+    tags: ['mega-sdk-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Read what is built
+        id: version
+        run: |
+          version="$(sed -n 's/^megaSdk = "\(.*\)"$/\1/p' gradle/libs.versions.toml)"
+          source third-party/mega-sdk/source.properties
+          [ "${version%-*}" = "$MEGA_SDK_VERSION" ] ||
+              { echo "the catalog names $version and the recipe builds $MEGA_SDK_VERSION" >&2; exit 1; }
+          [ "$GITHUB_REF_TYPE" != tag ] || [ "$GITHUB_REF_NAME" = "mega-sdk-$version" ] ||
+              { echo "$GITHUB_REF_NAME does not name $version" >&2; exit 1; }
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+
+      - name: Make room
+        # The image with the NDK is about 6 GB. The runner's preinstalled toolchains this build does not use take more.
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL "$ANDROID_HOME/ndk" /usr/local/share/boost
+          df -h /
+
+      - name: Build the native library
+        run: |
+          mkdir "$RUNNER_TEMP/work"
+          docker build --quiet --tag mega-sdk-build third-party/mega-sdk/image
+          docker run --rm --init --user 0:0 \
+              --volume "$RUNNER_TEMP/work:/work" --volume "$PWD/third-party/mega-sdk:/recipe:ro" \
+              --env MEGA_SDK_JOBS="$(nproc)" \
+              mega-sdk-build bash /recipe/build-native.sh
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/work"
+
+      - name: Package the AAR
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-37.1" "build-tools;36.0.0" >/dev/null
+          ./gradlew --no-daemon -p third-party/mega-sdk/aar publish \
+              -PmegaSdk.nativeOutput="$RUNNER_TEMP/work/out" -PmegaSdk.repository="$RUNNER_TEMP/release/repository"
+
+      - name: Collect the archive
+        # The licenses of everything in the library go with it, and what it was built from.
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          published="repository/com/example/driveplayer/thirdparty/mega-sdk/$VERSION"
+          cp -R "$RUNNER_TEMP/work/out/licenses" "$RUNNER_TEMP/work/out/build-info.txt" LICENSE "$RUNNER_TEMP/release/$published/"
+          mkdir "$RUNNER_TEMP/artifact"
+          tar --sort=name --owner=0 --group=0 --numeric-owner -cJf "$RUNNER_TEMP/artifact/mega-sdk-$VERSION.tar.xz" -C "$RUNNER_TEMP/release" "$published"
+          cd "$RUNNER_TEMP/artifact"
+          sha256sum "mega-sdk-$VERSION.tar.xz" | tee SHA256SUMS
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mega-sdk-${{ steps.version.outputs.version }}
+          path: ${{ runner.temp }}/artifact
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - name: Make the Release
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "mega-sdk-$VERSION" --dir artifact
+          (cd artifact && sha256sum --check SHA256SUMS)
+          printf '%s\n' "The MEGA SDK ${VERSION%-*} for Android (arm64-v8a, Android 9 or later) as DrivePlayer links it, built by [this run](https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) from the commit of the tag. The archive is a Maven repository with the AAR, the licenses of everything in it and build-info.txt." \
+              '' 'This is not a release of MEGA'"'"'s, and is not endorsed by Mega Limited.' '' '```' "$(cat artifact/SHA256SUMS)" '```' >notes.md
+          gh release create "$GITHUB_REF_NAME" "artifact/mega-sdk-$VERSION.tar.xz" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "MEGA SDK $VERSION" --notes-file notes.md

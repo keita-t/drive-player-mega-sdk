@@ -1,0 +1,46 @@
+Build for Android without folder synchronisation.
+
+AndroidDirNotify watches the folders that are synchronised. It is made of LinuxDirNotify, which the SDK leaves out
+together with that feature (ENABLE_SYNC=OFF), while it is itself compiled always. It is left out with the feature here.
+
+Nothing else is changed: every Android build of MEGA's own has the feature, and with it the SDK writes a key for its
+settings into the account (docs/third-party/mega-sdk-build.md).
+
+diff --git a/include/mega/android/androidFileSystem.h b/include/mega/android/androidFileSystem.h
+index 838c8d9..5e61682 100644
+--- a/include/mega/android/androidFileSystem.h
++++ b/include/mega/android/androidFileSystem.h
+@@ -393,6 +393,7 @@ private:
+     bool copy(const LocalPath& oldname, const LocalPath& newName, bool overwrite);
+ };
+ 
++#ifdef ENABLE_SYNC
+ class AndroidDirNotify: public LinuxDirNotify
+ {
+ public:
+@@ -402,6 +403,7 @@ public:
+ 
+     AddWatchResult addWatch(LocalNode& node, const LocalPath& path, handle fsid) override;
+ };
++#endif // ENABLE_SYNC
+ }
+ 
+ #endif // ANDROIDFILESYSTEM_H
+diff --git a/src/android/androidFileSystem.cpp b/src/android/androidFileSystem.cpp
+index e226706..5383d86 100644
+--- a/src/android/androidFileSystem.cpp
++++ b/src/android/androidFileSystem.cpp
+@@ -2787,6 +2787,7 @@ bool AndroidFileSystemAccess::isFileWrapperActive(const FileSystemAccess* fsa)
+     return false;
+ }
+ 
++#ifdef ENABLE_SYNC
+ AndroidDirNotify::AndroidDirNotify(AndroidFileSystemAccess& owner,
+                                    LocalNode& root,
+                                    const LocalPath& rootPath):
+@@ -2816,4 +2817,5 @@ AddWatchResult AndroidDirNotify::addWatch(LocalNode& node, const LocalPath& path
+ 
+     return LinuxDirNotify::addWatch(node, auxPath, fsid);
+ }
++#endif // ENABLE_SYNC
+ } // namespace

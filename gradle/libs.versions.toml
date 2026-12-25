@@ -1,0 +1,11 @@
+# What the packaging in third-party/mega-sdk/aar reads. The versions are those of DrivePlayer's own catalog.
+[versions]
+agp = "9.3.3"
+# The version of the MEGA SDK, and the revision of the recipe.
+megaSdk = "10.23.0-1"
+
+[libraries]
+mega-sdk = { group = "com.example.driveplayer.thirdparty", name = "mega-sdk", version.ref = "megaSdk" }
+
+[plugins]
+android-library = { id = "com.android.library", version.ref = "agp" }
