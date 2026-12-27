@@ -17,10 +17,16 @@
 # (ENABLE_SYNC), chat (ENABLE_CHAT), the built-in HTTP and FTP servers (USE_LIBUV), and everything that would make or
 # upload a thumbnail (FreeImage, FFmpeg, PDFium, MediaInfo). With them go the parts of the SDK that write to an account on
 # their own account of a file. What a sign-in may still write is described in docs/architecture/storage-spi/mega.md.
+#
+# The library exports the native functions MegaReader (aar/src/main/java), the one class the app is given, can come to call,
+# and JNI_OnLoad. exported-functions.py lists them from the compiled classes, and the linker leaves out the code that only
+# the other two thousand would have reached. A function that is listed and not in the library fails the build.
 set -euo pipefail
 
 readonly RECIPE_DIR=/recipe WORK_DIR=/work ABI="${MEGA_SDK_ABI:-arm64-v8a}" JOBS="${MEGA_SDK_JOBS:-2}"
 readonly SDK_DIR="$WORK_DIR/sdk" VCPKG_DIR="$WORK_DIR/vcpkg" BUILD_DIR="$WORK_DIR/build-$ABI" OUT_DIR="$WORK_DIR/out"
+# The Java sources the build generates, what the library exports (one symbol per line), and that for the linker.
+readonly BINDINGS_DIR="$BUILD_DIR/bindings/java/nz/mega/sdk" EXPORTS="$WORK_DIR/exports.txt" VERSION_SCRIPT="$WORK_DIR/exports.map"
 # The lowest Android the SDK supports (its README and its vcpkg triplets).
 readonly ANDROID_API=28
 source "$RECIPE_DIR/source.properties"
@@ -37,6 +43,16 @@ fetch_source() {
         git -C "$dir" -c advice.detachedHead=false checkout --quiet FETCH_HEAD
     fi
     [ "$(git -C "$dir" rev-parse HEAD)" = "$commit" ] || { echo "$repository did not give $commit" >&2; exit 1; }
+}
+
+# Write what the library exports, from the generated bindings and MegaReader.
+list_exports() {
+    local classes="$WORK_DIR/classes"
+    rm -rf "$classes"
+    mkdir "$classes"
+    javac -nowarn -d "$classes" "$BINDINGS_DIR"/*.java "$RECIPE_DIR/aar/src/main/java/nz/mega/sdk/MegaReader.java"
+    { python3 "$RECIPE_DIR/exported-functions.py" "$classes" nz.mega.sdk.MegaReader; echo JNI_OnLoad; } | LC_ALL=C sort >"$EXPORTS"
+    { echo '{ global:'; sed 's/$/;/' "$EXPORTS"; echo 'local: *; };'; } >"$VERSION_SCRIPT"
 }
 
 digest() { sha256sum | cut -d' ' -f1; }
@@ -75,21 +91,32 @@ options=(
     -DENABLE_SYNC=OFF -DENABLE_CHAT=OFF -DUSE_LIBUV=OFF -DMEGA_USE_WSUPLOAD=OFF
     -DUSE_FREEIMAGE=OFF -DUSE_FFMPEG=OFF -DUSE_PDFIUM=OFF -DENABLE_MEDIA_FILE_METADATA=OFF -DUSE_READLINE=OFF
     -DENABLE_ISOLATED_GFX=OFF -DENABLE_SDKLIB_EXAMPLES=OFF -DENABLE_SDKLIB_TESTS=OFF
+    # The packed forms of the relocations are read by every Android the library is built for (API 28).
+    "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,--version-script=$VERSION_SCRIPT -Wl,--pack-dyn-relocs=android+relr -Wl,--use-android-relr-tags"
 )
 cmake --preset mega-android -G Ninja -S "$SDK_DIR" -B "$BUILD_DIR" "${options[@]}"
 
+say "Generating the bindings, and listing what the library exports"
+cmake --build "$BUILD_DIR" --target "${BINDINGS_DIR#"$BUILD_DIR/"}/megaapiJAVA_wrap.cxx"
+list_exports
+echo "$(wc -l <"$EXPORTS") functions"
+
 say "Building"
+# The build does not see that the library is made from the version script too, so a library an earlier run left is linked anew.
+rm -f "$BUILD_DIR/bindings/java/libmega.so"
 cmake --build "$BUILD_DIR" --target SDKJavaBindings --parallel "$JOBS"
 
 say "Collecting"
-library="$(find "$BUILD_DIR" -name libmega.so -type f | head -1)"
-[ -n "$library" ] || { echo "the build left no libmega.so" >&2; exit 1; }
+library="$BUILD_DIR/bindings/java/libmega.so"
+[ -f "$library" ] || { echo "the build left no libmega.so" >&2; exit 1; }
 rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR/jni/$ABI" "$OUT_DIR/java" "$OUT_DIR/licenses"
 toolchain="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
 "$toolchain/llvm-strip" --strip-unneeded -o "$OUT_DIR/jni/$ABI/libmega.so" "$library"
+"$toolchain/llvm-nm" --dynamic --defined-only --format=just-symbols "$OUT_DIR/jni/$ABI/libmega.so" | LC_ALL=C sort | diff "$EXPORTS" - ||
+    { echo "libmega.so does not export what MegaReader calls, and that alone; the lines above differ" >&2; exit 1; }
 cp -r "$SDK_DIR/bindings/java/nz" "$OUT_DIR/java/"
-find "$BUILD_DIR/bindings/java/nz/mega/sdk" -name '*.java' -exec cp {} "$OUT_DIR/java/nz/mega/sdk/" \;
+cp "$BINDINGS_DIR"/*.java "$OUT_DIR/java/nz/mega/sdk/"
 cp "$SDK_DIR/LICENSE" "$OUT_DIR/licenses/mega-sdk.txt"
 # What the SDK carries in its own sources, and the C++ runtime that is linked in.
 for part in ccronexpr/LICENSE csv/LICENSE http_parser/LICENSE-MIT utf8proc/LICENSE zxcvbn-c/LICENSE.txt; do
@@ -110,6 +137,7 @@ done
     VCPKG_ROOT="$VCPKG_DIR" "$VCPKG_DIR/vcpkg" list --x-install-root="$BUILD_DIR/vcpkg_installed" | sed 's/^/  /'
     echo "needed:"
     "$toolchain/llvm-readelf" --dynamic "$OUT_DIR/jni/$ABI/libmega.so" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/  \1/p'
+    echo "exports: $(wc -l <"$EXPORTS") functions"
     stat -c 'size: %s bytes' "$OUT_DIR/jni/$ABI/libmega.so"
 } > "$OUT_DIR/build-info.txt"
 cat "$OUT_DIR/build-info.txt"

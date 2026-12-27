@@ -20,7 +20,10 @@ Limited. An app that uses the MEGA API is subject to MEGA's Terms of Service, wh
 | Visible to an app | One class, [`MegaReader`](third-party/mega-sdk/aar/src/main/java/nz/mega/sdk/MegaReader.java): sign in, load and read the account's tree, ask where a file's bytes are, end the session |
 
 The bindings' `MegaApi` is visible only inside its own package, and MEGA's hand-written helpers that open all of it are
-not included. An app that links this library has no way to upload, change or delete a file through it.
+not included. An app that links this library has no way to upload, change or delete a file through it. `libmega.so`
+exports the native functions `MegaReader` can come to call and no others, which also leaves out the code only the others
+reach; [`exported-functions.py`](third-party/mega-sdk/exported-functions.py) lists them from the compiled classes at every
+build.
 
 ## Changes to the SDK
 
@@ -42,7 +45,7 @@ docker run --rm --volume "$PWD/work:/work" --volume "$PWD/third-party/mega-sdk:/
 ```
 
 The layout of `third-party/mega-sdk/` matches the DrivePlayer source tree, where the same files are used unchanged. A
-version is the SDK's and the revision of the recipe (`10.23.0-1`); published versions are not replaced.
+version is the SDK's and the revision of the recipe (`10.23.0-2`); published versions are not replaced.
 
 ## Licenses
 

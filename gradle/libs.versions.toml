@@ -2,7 +2,7 @@
 [versions]
 agp = "9.3.3"
 # The version of the MEGA SDK, and the revision of the recipe.
-megaSdk = "10.23.0-1"
+megaSdk = "10.23.0-2"
 
 [libraries]
 mega-sdk = { group = "com.example.driveplayer.thirdparty", name = "mega-sdk", version.ref = "megaSdk" }

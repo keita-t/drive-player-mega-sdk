@@ -20,7 +20,8 @@ MEGA の利用規約が適用され、SDK をビルドして使うことだけ�
 | アプリから見えるもの | [`MegaReader`](third-party/mega-sdk/aar/src/main/java/nz/mega/sdk/MegaReader.java) だけ。サインイン、一覧の読み込みと読み取り、ファイルの配信 URL の取得、session の終了 |
 
 binding の `MegaApi` は、その package の中からしか見えません。全操作を公開する MEGA の手書きの class は含めていません。このライブラリを link したアプリは、
-これを通じてファイルをアップロード、変更、削除できません。
+これを通じてファイルをアップロード、変更、削除できません。`libmega.so` が公開する native の関数は、`MegaReader` が呼び得るものだけです。ほかの関数からしか届かない処理も、library に入りません。
+一覧は、ビルドのたびに [`exported-functions.py`](third-party/mega-sdk/exported-functions.py) がコンパイルした class から作ります。
 
 ## SDK への変更
 
@@ -30,7 +31,7 @@ SDK の動作は変えていません。[`patches/`](third-party/mega-sdk/patche
 
 すべての手順は workflow [`build.yml`](.github/workflows/build.yml) にあります。Docker、JDK 21、Android SDK のある Linux では、[README.md](README.md#building) のコマンドでビルドできます。
 
-`third-party/mega-sdk/` の構成は DrivePlayer の source と同じで、同じファイルを変更せずに使います。版は、SDK の版とレシピの revision（`10.23.0-1`）です。公開した版は置き換えません。
+`third-party/mega-sdk/` の構成は DrivePlayer の source と同じで、同じファイルを変更せずに使います。版は、SDK の版とレシピの revision（`10.23.0-2`）です。公開した版は置き換えません。
 
 ## ライセンス
 
